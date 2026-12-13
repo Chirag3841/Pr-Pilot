@@ -1,4 +1,4 @@
-import asyncio, json, textwrap
+import asyncio, json, re, textwrap
 from pathlib import Path
 from fastmcp import Client
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -12,6 +12,7 @@ from backend.config import repo_root, settings
 from mcp_server.server import mcp
 from mcp_server.tools.write_tools import apply_ast_patch_and_verify
 from retrieval import indexer
+from retrieval.parser import EXTENSIONS, symbols
 
 JS_TEST_RULE = (
     "\n\nJavaScript test rule: `.js`/`.jsx` regression tests run under Node.js built-in "
@@ -24,6 +25,16 @@ JS_TEST_RULE = (
     "to assert actual state changes like disabled buttons, input bounds, or error text."
 )
 
+PYTHON_TEST_RULE = (
+    "\n\nPython script & test rule:\n"
+    "- Return `replacement_code` with an actual bug fix; if the issue names a specific file, patch that file.\n"
+    "- If a retrieved chunk has `symbol_name == \"__module__\"`, the target file is a procedural script without `def` functions: set `target_function` to `\"__module__\"` and return the complete updated script in `replacement_code`.\n"
+    "- In Python `regression_test` files, set `os.environ.setdefault('MPLBACKEND', 'Agg')` before importing `matplotlib`.\n"
+    "- When testing a `def` function inside a file that has top-level UI/I/O (like Streamlit `app.py`), mock `sys.modules['streamlit']` (with `cache_data = lambda f: f` and `cache_resource = lambda f: f`) and load only imports, uppercase constants, and `def`/`class` definitions via `ast.parse` + `exec` into an isolated namespace before calling the function on a small synthetic DataFrame/array.\n"
+    "- When testing a `__module__` procedural script (which executes top-level statements on import), mock `pandas.read_csv`, `sklearn.model_selection.GridSearchCV`, `joblib.dump`, and `matplotlib.pyplot.show` BEFORE importing the target module so `import` finishes in seconds without disk I/O or slow training, then assert on module-level variables.\n"
+    "- Every `test_*` function must contain real `assert` statements verifying the fix—do not write `pass` or `assert True`."
+)
+
 async def call(client, name, **args):
     result = await client.call_tool(name, args)
     blocks = getattr(result, "content", result)
@@ -33,13 +44,31 @@ async def call(client, name, **args):
 async def investigate_and_retrieve(state: AgentState):
     await asyncio.to_thread(indexer.build, state.get("repo_id", ""))  # keeps byte offsets current after earlier patches
     rid = state.get("repo_id", "")
+    root = repo_root(rid)
     async with Client(mcp) as client:
         context = [{"file_path": "AGENTS.md", "content": await call(client, "read_repo_spec_and_lines", repo_id=rid)}]
-        hits = await call(client, "search_code_faiss", query=state["issue_text"], top_k=5, repo_id=rid)
-        context += hits
-        for stem in {Path(h["file_path"]).stem for h in hits}:
+
+        explicit = []
+        seen = set()
+        mentioned = {m.replace("\\", "/").lower() for m in re.findall(r"[\w./\\-]+\.[a-zA-Z0-9]+", state["issue_text"])}
+        if mentioned:
+            for p in root.rglob("*"):
+                if not p.is_file() or p.suffix not in EXTENSIONS:
+                    continue
+                rel = p.relative_to(root).as_posix()
+                if any(part.startswith(".") or part in {"tests", "test", "__tests__", "node_modules", "__pycache__"} for part in p.parts):
+                    continue
+                if rel.lower() in mentioned or p.name.lower() in mentioned:
+                    for sym in symbols(p.read_bytes(), p.suffix):
+                        seen.add((rel, sym["symbol_name"]))
+                        explicit.append({"file_path": rel, **sym})
+
+        hits = await call(client, "search_code_faiss", query=state["issue_text"], top_k=10, repo_id=rid)
+        context += explicit + [h for h in hits if (h.get("file_path"), h.get("symbol_name")) not in seen]
+
+        for stem in {Path(h["file_path"]).stem for h in context[1:] if "file_path" in h}:
             test = f"tests/test_{stem}.py"
-            if (repo_root(rid) / test).exists():
+            if (root / test).exists():
                 context.append({"file_path": test, "content": await call(
                     client, "read_repo_spec_and_lines", file_path=test, repo_id=rid)})
     return {"retrieved_context": context, "step_count": 1}
@@ -47,7 +76,7 @@ async def investigate_and_retrieve(state: AgentState):
 async def draft_structured_patch(state: AgentState):
     spec, *code = state["retrieved_context"]
     llm = ChatGoogleGenerativeAI(model=settings.llm_model, max_retries=1).with_structured_output(PatchProposal)
-    system_prompt = SYSTEM.format(spec=spec["content"]) + JS_TEST_RULE
+    system_prompt = SYSTEM.format(spec=spec["content"]) + JS_TEST_RULE + PYTHON_TEST_RULE
     messages = [
         ("system", system_prompt),
         ("human", f"ISSUE:\n{state['issue_text']}\n\nCODE:\n{json.dumps(code)}"),

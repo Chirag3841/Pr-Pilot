@@ -95,4 +95,19 @@ def symbols(source: bytes, suffix: str = ".py") -> list[dict]:
             else:
                 visit(child, prefix)
     visit(_parser(suffix).parse(source).root_node)
+
+    # Fallback for procedural Python scripts without top-level def functions
+    if suffix == ".py" and not out and source.strip():
+        text = source.decode(errors="replace")
+        out.append({
+            "symbol_name": "__module__",
+            "type": "module",
+            "start_byte": 0,
+            "end_byte": len(source),
+            "column": 0,
+            "start_line": 1,
+            "end_line": max(1, len(text.splitlines())),
+            "params": "",
+            "content": text,
+        })
     return out
