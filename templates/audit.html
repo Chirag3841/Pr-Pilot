@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="page-head">
+  <div>
+    <h1>Audit Log</h1>
+    <p class="muted">Immutable record of every human approval, rejection, proposed patch, and test execution result.</p>
+  </div>
+  <span class="pill-soft">{{ logs|length }} decision{{ '' if logs|length == 1 else 's' }}</span>
+</section>
+
+{% for l in logs %}
+<details class="card audit-item">
+  <summary class="audit-summary">
+    <div class="audit-left">
+      <span class="chevron">&#9656;</span>
+      <code class="file-pill">{{ l.target_file }}</code>
+      <span class="sep">&rarr;</span>
+      <strong>{{ l.target_function }}()</strong>
+    </div>
+    <div class="audit-right">
+      <span class="time-pill">{{ l.created_at.strftime('%d %b %Y, %H:%M UTC') }}</span>
+      <span class="status {{ 'RESOLVED' if l.pytest_passed else ('REJECTED' if l.approval_decision == 'REJECTED' else 'FAILED') }}">
+        {{ l.approval_decision|lower }}{{ ' · tests passed' if l.pytest_passed }}
+      </span>
+    </div>
+  </summary>
+
+  <div class="audit-body">
+    <div class="callout-info">
+      <strong>Root Cause:</strong> {{ l.root_cause }}
+    </div>
+    <h3>Proposed Patch Code</h3>
+    <pre>{{ l.proposed_code }}</pre>
+    <h3>Verification Output</h3>
+    <pre class="terminal-out">{{ l.pytest_output or 'No test run (rejected prior to execution).' }}</pre>
+  </div>
+</details>
+{% else %}
+<div class="card empty-state">
+  <p>No audit decisions recorded yet.</p>
+  <span class="muted small">Approve or reject a patch on the Dashboard to see it logged here.</span>
+</div>
+{% endfor %}
+{% endblock %}

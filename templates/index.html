@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="page-head">
+  <div>
+    <h1>Bug Triage Dashboard</h1>
+    <p class="muted">Describe an issue or link a GitHub repository. PR-pilot locates the symbol via AST, drafts a minimal patch, and waits for your approval before touching code.</p>
+  </div>
+  <div class="badges-row">
+    <span class="tech-badge">Tree-sitter AST</span>
+    <span class="tech-badge">FAISS Retrieval</span>
+    <span class="tech-badge">Auto-Rollback</span>
+  </div>
+</section>
+
+{% if error %}
+<div class="error" role="alert">
+  <strong>Action blocked:</strong> {{ error }}
+</div>
+{% endif %}
+
+<div class="stats">
+  {% for key, label, hint in [
+    ('PENDING_APPROVAL', 'Awaiting Review', 'Ready for human sign-off'),
+    ('RESOLVED', 'Resolved & Verified', 'Tests passed / PR opened'),
+    ('REJECTED', 'Rejected', 'Discarded by reviewer'),
+    ('FAILED', 'Failed Runs', 'Rolled back safely')
+  ] %}
+  <div class="card stat-card stat-{{ key }}">
+    <span class="stat-label">{{ label }}</span>
+    <strong class="stat-num">{{ counts[key] }}</strong>
+    <span class="stat-hint">{{ hint }}</span>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="cols">
+  <section class="card">
+    <div class="card-head">
+      <h2>Report a Bug</h2>
+      <span class="pill-soft">Step 1 of 3</span>
+    </div>
+
+    <div class="examples-bar">
+      <span class="examples-label">Quick examples:</span>
+      <div class="chips">
+        {% for t, d in [
+          ('Zero division', 'safe_ratio crashes when the denominator is 0'),
+          ('Missing window', 'moving_average drops the last window'),
+          ('Token expiry', 'A token is accepted at the exact second it expires')
+        ] %}
+        <button type="button" class="chip" data-t="{{ t }}" data-d="{{ d }}">{{ t }}</button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <form id="report" method="post" action="/api/v1/issues">
+      <label>
+        GitHub Repository <span class="label-opt">(optional — leave blank for built-in sandbox)</span>
+        <input name="repo" placeholder="owner/repo or https://github.com/owner/repo" autocomplete="off">
+      </label>
+
+      <label>
+        Issue Title
+        <input id="title" name="title" required maxlength="255" placeholder="Short summary of the bug">
+      </label>
+
+      <label>
+        <span class="label-row">
+          <span>What goes wrong?</span>
+          <span id="char-count" class="label-opt">0 / 5000</span>
+        </span>
+        <textarea id="description" name="description" rows="5" required maxlength="5000" placeholder="Describe expected vs. actual behavior, error messages, or edge cases..."></textarea>
+      </label>
+
+      <div class="form-footer">
+        <span class="muted small">Tip: Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to run</span>
+        <button id="submit-btn" type="submit">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+          <span>Draft a Patch</span>
+        </button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Recent Runs</h2>
+      <span class="pill-soft">{{ issues|length }} total</span>
+    </div>
+
+    <ul class="queue">
+      {% for i in issues %}
+      <li>
+        <div class="queue-info">
+          <a href="/threads/{{ i.id }}">{{ i.title }}</a>
+          <span class="queue-meta">{{ i.repo if i.repo else 'sandbox_repo (local)' }}</span>
+        </div>
+        <span class="status {{ i.status }}">{{ i.status.replace('_', ' ')|lower }}</span>
+      </li>
+      {% else %}
+      <li class="empty-state">
+        <p>No triage runs yet.</p>
+        <span class="muted small">Pick one of the example chips on the left or paste a GitHub repo to start.</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Supported Languages &amp; Verification</h2>
+    <span class="pill-soft">Multi-language AST</span>
+  </div>
+  <div class="table-wrap">
+    <table class="langs">
+      <thead>
+        <tr>
+          <th>Language</th>
+          <th>Extensions</th>
+          <th>Verification Strategy</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Python</strong></td>
+          <td><code>.py</code></td>
+          <td><span class="verify-pill ok">pytest + AST rollback</span></td>
+        </tr>
+        <tr>
+          <td><strong>JavaScript</strong></td>
+          <td><code>.js</code> <code>.jsx</code></td>
+          <td><span class="verify-pill ok">node --test + AST rollback</span></td>
+        </tr>
+        <tr>
+          <td><strong>Go</strong></td>
+          <td><code>.go</code></td>
+          <td><span class="verify-pill ok">go test + AST rollback</span></td>
+        </tr>
+        <tr>
+          <td><strong>TypeScript, Java, Rust</strong></td>
+          <td><code>.ts</code> <code>.tsx</code> <code>.java</code> <code>.rs</code></td>
+          <td><span class="verify-pill syntax">Tree-sitter syntax check</span></td>
+        </tr>
+        <tr>
+          <td><strong>C, C++</strong></td>
+          <td><code>.c</code> <code>.cpp</code> <code>.cc</code> <code>.h</code> <code>.hpp</code></td>
+          <td><span class="verify-pill syntax">Tree-sitter syntax check</span></td>
+        </tr>
+        <tr>
+          <td><strong>HTML, CSS</strong></td>
+          <td><code>.html</code> <code>.htm</code> <code>.css</code></td>
+          <td><span class="verify-pill syntax">Element / CSS rule syntax check</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+const desc = document.getElementById('description');
+const count = document.getElementById('char-count');
+const updateCount = () => { count.textContent = `${desc.value.length} / 5000`; };
+desc.addEventListener('input', updateCount);
+
+document.querySelectorAll('.chip').forEach(c => {
+  c.onclick = () => {
+    document.querySelectorAll('.chip').forEach(x => x.classList.remove('active'));
+    c.classList.add('active');
+    document.getElementById('title').value = c.dataset.t;
+    desc.value = c.dataset.d;
+    updateCount();
+  };
+});
+
+const form = document.getElementById('report');
+desc.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') form.requestSubmit();
+});
+form.onsubmit = () => {
+  const b = document.getElementById('submit-btn');
+  b.disabled = true;
+  b.innerHTML = '<span class="spinner"></span><span>Analyzing codebase…</span>';
+};
+</script>
+{% endblock %}

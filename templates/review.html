@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block head %}{% if issue.status in ('ANALYZING','APPLYING') %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block body %}
+<div class="breadcrumb">
+  <a href="/">&larr; Back to Dashboard</a>
+</div>
+
+<section class="page-head">
+  <div>
+    <div class="title-row">
+      <h1>{{ issue.title }}</h1>
+      <span class="status {{ issue.status }}">{{ issue.status.replace('_',' ')|lower }}</span>
+    </div>
+    <p class="muted">{{ issue.description }}</p>
+    {% if issue.repo %}
+    <div class="repo-tag">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.714 1.7.75.75 0 1 1-1.072 1.05A2.495 2.495 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.708A2.486 2.486 0 0 1 4.5 9h8Z"/></svg>
+      <span>{{ issue.repo }}</span>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+{% set p = state.get('patch_proposal') %}
+<ol class="steps">
+  <li class="{{ 'done' if state.get('retrieved_context') else 'active' }}">
+    <span class="step-num">1</span>
+    <span>Locate target symbol</span>
+  </li>
+  <li class="{{ 'done' if p else ('active' if state.get('retrieved_context') else '') }}">
+    <span class="step-num">2</span>
+    <span>Draft &amp; validate AST patch</span>
+  </li>
+  <li class="{{ 'done' if state.get('approval_status') in ('APPROVED','REJECTED') else ('active' if p else '') }}">
+    <span class="step-num">3</span>
+    <span>Human approval &amp; test</span>
+  </li>
+</ol>
+
+{% if issue.status == 'ANALYZING' %}
+<div class="card banner-working">
+  <span class="spinner dark"></span>
+  <div>
+    <strong>Agent is investigating the repository…</strong>
+    <p class="muted small" style="margin:0">Searching AST symbols via FAISS and drafting a minimal patch. This page refreshes automatically every 3 seconds.</p>
+  </div>
+</div>
+{% endif %}
+
+{% if issue.status == 'FAILED' and not state.get('test_result') %}
+<div class="error">
+  <strong>Run failed:</strong> Check the terminal logs for model quota or repository error details.
+</div>
+{% endif %}
+
+{% if p %}
+<section class="card">
+  <div class="patch-header">
+    <div class="target-info">
+      <code class="file-pill">{{ p.target_file }}</code>
+      <span class="sep">&rarr;</span>
+      <code class="fn-pill">{{ p.target_function }}()</code>
+    </div>
+    <span class="risk-badge risk-{{ p.risk_level|lower }}">Risk: {{ p.risk_level|lower }}</span>
+  </div>
+
+  <div class="callout-info">
+    <strong>Root Cause Analysis:</strong> {{ p.root_cause }}
+  </div>
+
+  <div class="code-head">
+    <h3>Proposed Patch Diff</h3>
+    <button type="button" class="btn-copy" onclick="copyPre('diff-code', this)">Copy diff</button>
+  </div>
+  <pre id="diff-code" class="unified">{% for line in diff %}<span class="{{ 'add' if line[:1]=='+' else 'del' if line[:1]=='-' else 'hdr' if line[:2]=='@@' else '' }}">{{ line }}</span>{% endfor %}</pre>
+
+  <div class="code-head">
+    <h3>Generated Regression Test</h3>
+    <button type="button" class="btn-copy" onclick="copyPre('test-code', this)">Copy test</button>
+  </div>
+  <pre id="test-code">{{ p.regression_test }}</pre>
+
+  <details class="context-drawer">
+    <summary>Retrieved Context ({{ state.retrieved_context|length }} chunks)</summary>
+    <pre>{{ state.retrieved_context|tojson(indent=2) }}</pre>
+  </details>
+
+  {% if issue.status == 'PENDING_APPROVAL' %}
+  <div class="approval-box">
+    <div>
+      <strong>Human-in-the-Loop Gate</strong>
+      <p class="muted small" style="margin:2px 0 0">No repository files are modified and no tests execute until you approve.</p>
+    </div>
+    <form method="post" action="/api/v1/threads/{{ issue.id }}/resume" class="actions" onsubmit="lockActions(this)">
+      <button name="decision" value="APPROVE_PR" class="btn-pr">Approve, Test &amp; Open PR</button>
+      <button name="decision" value="APPROVE" class="secondary">Approve &amp; Test Only</button>
+      <button name="decision" value="REJECT" class="danger-outline">Reject</button>
+    </form>
+  </div>
+  {% endif %}
+</section>
+
+<!-- NEW: shown only when the regression test was corrected after approval -->
+{% if p.repairs %}
+<div class="callout-info">
+  <strong>Test auto-repaired {{ p.repairs|length }} time(s).</strong> The approved production patch was not changed. Only the regression test was corrected:
+  <ul>{% for r in p.repairs %}<li>{{ r }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if state.get('test_result') %}
+<section class="card">
+  <div class="card-head">
+    <h2>{{ 'Syntax Check Passed' if state.test_result.status == 'SYNTAX_ONLY' else 'Test Execution: ' ~ state.test_result.status }}</h2>
+    <span class="status {{ 'RESOLVED' if state.test_result.status in ('PASSED','SYNTAX_ONLY') else 'FAILED' }}">{{ state.test_result.status|lower }}</span>
+  </div>
+  <pre class="terminal-out">{{ state.test_result.pytest_output }}</pre>
+</section>
+{% endif %}
+
+{% if issue.status == 'FAILED' and state.get('test_result') %}
+<section class="card">
+  <div class="card-head">
+    <h2>Try Again</h2>
+  </div>
+  <p class="muted">Fixed something, such as a missing package, or pushed a fix to the repo on GitHub? Run the same patch and tests again. The repository is downloaded fresh first.</p>
+  <form method="post" action="/api/v1/threads/{{ issue.id }}/retest" onsubmit="lockActions(this)">
+    <button class="btn-pr">Retest</button>
+  </form>
+</section>
+{% endif %}
+
+{% if issue.status == 'RESOLVED' %}
+<section class="card pr-card">
+  <div class="pr-card-inner">
+    <div>
+      <h2>GitHub Pull Request</h2>
+      {% if issue.pr_url and issue.pr_url != 'pending' %}
+      <p class="muted" style="margin:0">Patch verified and pushed to a new branch on GitHub.</p>
+      {% elif issue.pr_url %}
+      <p class="muted" style="margin:0">Creating branch, committing patch, and opening PR on GitHub…</p>
+      {% else %}
+      <p class="muted" style="margin:0">Tests passed. Push this verified fix to GitHub for team review.</p>
+      {% endif %}
+    </div>
+
+    {% if issue.pr_url and issue.pr_url != 'pending' %}
+    <a class="btn-link-pr" href="{{ issue.pr_url }}" target="_blank" rel="noopener">View Pull Request on GitHub &nearr;</a>
+    {% elif not issue.pr_url %}
+    <form method="post" action="/api/v1/threads/{{ issue.id }}/pull-request">
+      <button class="btn-pr">Open Pull Request</button>
+    </form>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+{% endif %}
+
+<script>
+function copyPre(id, btn) {
+  navigator.clipboard.writeText(document.getElementById(id).innerText);
+  const orig = btn.textContent;
+  btn.textContent = 'Copied!';
+  setTimeout(() => { btn.textContent = orig; }, 1500);
+}
+function lockActions(form) {
+  setTimeout(() => {
+    form.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  }, 10);
+}
+</script>
+{% endblock %}

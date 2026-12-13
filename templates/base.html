@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Cpath d='M32 6L52 17.5V46.5L32 58L12 46.5V17.5L32 6Z' stroke='%230f172a' stroke-width='4'/%3E%3Cpath d='M32 52V33C32 27 36 23 42 19' stroke='%231d63ed' stroke-width='4.5' stroke-linecap='round'/%3E%3Cpath d='M25 16L30 21L43 9' stroke='%2310b981' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  {% block head %}{% endblock %}
+  <title>{% block title %}PR-pilot — Autonomous Bug Fixer & PR Agent{% endblock %}</title>
+  <link rel="stylesheet" href="/static/styles.css?v=3">
+</head>
+<body>
+  {% set path = request.url.path if request is defined else '/' %}
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark">
+          <svg viewBox="0 0 64 64" width="28" height="28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M32 6L52 17.5V22M52 42V46.5L32 58L12 46.5V42M12 22V17.5L32 6" stroke="#0f172a" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M16 25L9 32L16 39" stroke="#0f172a" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M48 25L55 32L48 39" stroke="#1d63ed" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M25 53V26" stroke="#0f172a" stroke-width="3.6" stroke-linecap="round"/>
+            <circle cx="25" cy="22" r="3.4" stroke="#0f172a" stroke-width="3"/>
+            <path d="M32 57V35C32 29 36 25 42 21" stroke="#1d63ed" stroke-width="3.8" stroke-linecap="round"/>
+            <path d="M36 20H43V27" stroke="#1d63ed" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="32" cy="43" r="3.4" fill="#fff" stroke="#1d63ed" stroke-width="3"/>
+            <path d="M34.5 40.5L40 35" stroke="#1d63ed" stroke-width="3.2" stroke-linecap="round"/>
+            <circle cx="42.5" cy="32.5" r="3.1" stroke="#1d63ed" stroke-width="3"/>
+            <path d="M26 15L31 20L43 8" stroke="#10b981" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name"><strong>PR-</strong><span>pilot</span></span>
+          <span class="brand-sub">Autonomous Bug Fixer &amp; PR Agent</span>
+        </span>
+      </a>
+
+      <nav class="nav">
+        <a href="/" class="{{ 'active' if path == '/' or path.startswith('/threads') else '' }}">Dashboard</a>
+        <a href="/audit" class="{{ 'active' if path.startswith('/audit') else '' }}">Audit Log</a>
+        <span class="nav-pill" title="Human-in-the-loop & AST verification active">
+          <span class="dot"></span>HITL Guarded
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    {% block body %}{% endblock %}
+  </main>
+</body>
+</html>
