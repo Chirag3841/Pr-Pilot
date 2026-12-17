@@ -7,7 +7,7 @@ load_dotenv()
 
 class Settings(BaseSettings):
     database_url: str = "postgresql://postgres:postgres@localhost:5432/prpilot"
-    llm_model: str = "gemini-3.5-flash-lite"
+    llm_model: str = "gemini-3.8-flash-lite"
     sandbox_path: str = "./sandbox_repo"
     langfuse_public_key: str = ""
     github_token: str = ""
